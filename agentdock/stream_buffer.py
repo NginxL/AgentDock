@@ -12,6 +12,7 @@ class StreamBuffer:
         self.parts = []
         self.size = 0
         self.timer = None
+        self._timer_generation = 0
         self.failure = None
 
     def push(self, kind, payload):
@@ -44,15 +45,22 @@ class StreamBuffer:
             if self.size >= self.max_bytes:
                 self.flush()
             elif self.timer is None:
-                self.timer = threading.Timer(self.interval, self._tick)
+                self._timer_generation += 1
+                generation = self._timer_generation
+                self.timer = threading.Timer(
+                    self.interval, lambda: self._tick(generation)
+                )
                 self.timer.daemon = True
                 self.timer.start()
 
-    def _tick(self):
-        try:
-            self.flush()
-        except Exception as error:
-            with self.lock:
+    def _tick(self, generation):
+        with self.lock:
+            # A cancelled timer may already be waiting to acquire this lock.
+            if self.timer is None or generation != self._timer_generation:
+                return
+            try:
+                self.flush()
+            except Exception as error:
                 self.failure = error
 
     def flush(self):
